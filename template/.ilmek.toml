@@ -1,0 +1,3 @@
+[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = ["clangd"]

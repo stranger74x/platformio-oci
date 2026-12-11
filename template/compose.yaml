@@ -1,0 +1,24 @@
+services:
+  dev:
+    image: ${DEV_IMAGE:?run it through make dev-up}
+    container_name: ${DEV_CONTAINER:?run it through make dev-up}
+    working_dir: ${DEV_DIR:?run it through make dev-up}
+    command: ["sleep", "infinity"]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /tmp/dev-home
+    volumes:
+      - .:${DEV_DIR}:Z
+      # shared PlatformIO cache; lowercase z because several containers use it
+      - ${PIO_HOME:?run it through make dev-up}:/pio-home:z
+      # control files: the container can read them, not change them
+      - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,Z
+      - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,Z
+      - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,Z
+      - ./Makefile:${DEV_DIR}/Makefile:ro,Z
+      # with a dev/Containerfile: uncomment
+      # - ./dev:${DEV_DIR}/dev:ro,Z
+      - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,Z
+      - ./.git:${DEV_DIR}/.git:ro,Z

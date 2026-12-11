@@ -1,0 +1,82 @@
+# PlatformIO dev container (project template). The project name is the directory name.
+# In .ilmek.toml use {name}-dev as the container and /workspaces/{name} as the mount.
+#
+# Scope: compilation, compiledb, and clangd run in the container.
+# Flashing and serial monitoring are host-side concerns and are intentionally not handled here.
+NAME             := $(notdir $(CURDIR))
+CONTAINER_ENGINE ?= podman
+
+# Central image: published by platformio-oci to GHCR (never built here).
+# Pin a version tag such as ghcr.io/stranger74x/platformio-oci:6.2.0-trixie to stay on one
+# version, or override with BASE_IMAGE=localhost/platformio-oci:latest for a local build.
+BASE_IMAGE ?= ghcr.io/stranger74x/platformio-oci:latest
+# Shared PlatformIO cache (platforms, toolchains, uploaders): a directory used only for this.
+# Set PIO_HOME in your shell (fish: set -gx PIO_HOME <dir>) or the default below is used.
+# For a project you do not trust use another one: make dev-down dev-up PIO_HOME=/path
+PIO_HOME   ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/pio-home
+# Environment name from platformio.ini. Empty: PlatformIO's own default (default_envs, or all).
+PIO_ENV    ?=
+
+DEV_CONTAINER := $(NAME)-dev
+# Runs the central image as it is. For a project image built from dev/Containerfile:
+# switch to the second line, uncomment dev-build below and the dev mount in compose.yaml.
+DEV_IMAGE     := $(BASE_IMAGE)
+# DEV_IMAGE   := localhost/$(NAME)-dev:local
+DEV_DIR       := /workspaces/$(NAME)
+EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
+# Compose reads its names from here: compose.yaml + compose.podman.yaml or compose.docker.yaml
+COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) PIO_HOME=$(PIO_HOME) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
+                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
+
+.PHONY: help dev-up dev-down dev-shell dev-rebuild require-dev-container \
+        build compiledb pio
+# .PHONY: dev-build
+
+help: ## list the targets (flashing and serial monitor are host-side, not handled here)
+	@LC_ALL=C grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+
+# Project image on top of the central one, only when dev/Containerfile exists (FROM the
+# central image). To enable: remove the leading # (keep the tab), add dev-build as a
+# prerequisite of dev-up. The hash covers dev/Containerfile and the base image id, so a
+# new latest rebuilds it too. If the Containerfile COPYs files: hash them as well.
+# dev/Containerfile starts with: ARG BASE=ghcr.io/stranger74x/platformio-oci:latest, FROM ${BASE}
+# dev-build: ## build the project image if dev/Containerfile exists
+#	@base=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(BASE_IMAGE)); \
+#	want=$$( (cat dev/Containerfile; echo "$$base") | sha256sum | cut -c1-16 ); \
+#	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+#	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
+#	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+#	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+#	echo "building $(DEV_IMAGE)"; \
+#	if ! $(CONTAINER_ENGINE) build --build-arg BASE=$(BASE_IMAGE) --label dev.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+#	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
+#	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
+#	echo "built $(DEV_IMAGE)"
+
+# dev-up: dev-build
+dev-up: ## start the dev container
+	mkdir -p $(PIO_HOME)
+	$(COMPOSE) up -d
+
+dev-down: ## stop and remove the dev container
+	$(COMPOSE) down
+
+dev-shell: require-dev-container ## open a shell in the dev container
+	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
+
+dev-rebuild: dev-down dev-up ## recreate the container from a freshly built image
+
+require-dev-container:
+	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+
+# --- PlatformIO commands: run on the host, executed in the container through $(EXEC) ---
+
+build: require-dev-container ## compile (PIO_ENV=<name> for one environment)
+	$(EXEC) pio run $(if $(PIO_ENV),-e $(PIO_ENV))
+
+# writes the compilation database for clangd (usually under .pio/build/<env>/)
+compiledb: require-dev-container ## refresh compile_commands.json for clangd
+	$(EXEC) pio run -t compiledb $(if $(PIO_ENV),-e $(PIO_ENV))
+
+pio: require-dev-container ## any pio command: make pio ARGS="pkg search dht"
+	$(EXEC) pio $(ARGS)

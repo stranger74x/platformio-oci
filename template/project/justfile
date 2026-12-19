@@ -1,0 +1,70 @@
+# PlatformIO dev container (project template). The project name is the directory name.
+# In .ilmek.toml use {name}-dev as the container and /workspaces/{name} as the mount.
+#
+# Scope: compilation, compiledb, and clangd run in the container.
+# Flashing and serial monitoring are host-side concerns and are intentionally not handled here.
+
+name             := file_name(justfile_directory())
+# Override via environment as needed:
+#   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
+#   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
+#   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
+engine           := env("CONTAINER_ENGINE", "podman")
+compose_cmd      := env("COMPOSE_CMD", engine + " compose")
+compose_default  := if file_name(engine) =~ "podman" { "compose.podman.yaml" } else { "compose.docker.yaml" }
+compose_override := env("COMPOSE_OVERRIDE", compose_default)
+compose_files    := "-f compose.yaml" + if compose_override != "" { " -f " + compose_override } else { "" }
+
+# Central image: published by platformio-oci to GHCR (never built here).
+# Pin a version tag such as ghcr.io/stranger74x/platformio-oci:6.2.0-trixie to stay on one
+# version, or override with BASE_IMAGE=localhost/platformio-oci:latest for a local build.
+base_image := env("BASE_IMAGE", "ghcr.io/stranger74x/platformio-oci:latest")
+# Shared PlatformIO cache (platforms, toolchains, uploaders): a directory used only for this.
+# Set PIO_HOME in your shell or the XDG default below is used.
+pio_home   := env("PIO_HOME", env("XDG_DATA_HOME", env("HOME") + "/.local/share") + "/pio-home")
+# Environment name from platformio.ini. Empty: PlatformIO's own default (default_envs, or all).
+pio_env    := env("PIO_ENV", "")
+pio_e_flag := if pio_env != "" { "-e " + pio_env } else { "" }
+
+dev_container := name + "-dev"
+dev_image     := base_image
+dev_dir       := "/workspaces/" + name
+
+# Show available recipes by default (flashing and serial monitor are host-side, not handled here).
+default:
+    @just --list
+
+# Start the dev container.
+dev-up:
+    mkdir -p {{pio_home}}
+    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} PIO_HOME={{pio_home}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+        {{compose_cmd}} {{compose_files}} up -d
+
+# Stop and remove the dev container.
+dev-down:
+    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} PIO_HOME={{pio_home}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+        {{compose_cmd}} {{compose_files}} down
+
+# Open a shell in the dev container.
+dev-shell: _require-dev-container
+    {{engine}} exec -it -w {{dev_dir}} {{dev_container}} bash
+
+# Recreate the container from a freshly built or pulled image.
+dev-rebuild: dev-down dev-up
+
+_require-dev-container:
+    @[ "$({{engine}} inspect -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
+
+# --- PlatformIO commands: run on the host, executed in the container ---
+
+# Compile (PIO_ENV=<name> for one environment).
+build: _require-dev-container
+    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio run {{pio_e_flag}}
+
+# Refresh compile_commands.json for clangd (usually under .pio/build/<env>/).
+compiledb: _require-dev-container
+    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio run -t compiledb {{pio_e_flag}}
+
+# Run any pio command: just pio pkg search dht
+pio *args: _require-dev-container
+    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio {{args}}

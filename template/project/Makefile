@@ -4,7 +4,14 @@
 # Scope: compilation, compiledb, and clangd run in the container.
 # Flashing and serial monitoring are host-side concerns and are intentionally not handled here.
 NAME             := $(notdir $(CURDIR))
+# Override as needed:
+#   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
+#   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
+#   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
 CONTAINER_ENGINE ?= podman
+COMPOSE_CMD      ?= $(CONTAINER_ENGINE) compose
+COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE))),podman,docker).yaml
+COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
 
 # Central image: published by platformio-oci to GHCR (never built here).
 # Pin a version tag such as ghcr.io/stranger74x/platformio-oci:6.2.0-trixie to stay on one
@@ -24,15 +31,21 @@ DEV_IMAGE     := $(BASE_IMAGE)
 # DEV_IMAGE   := localhost/$(NAME)-dev:local
 DEV_DIR       := /workspaces/$(NAME)
 EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
-# Compose reads its names from here: compose.yaml + compose.podman.yaml or compose.docker.yaml
+# Compose reads its names from here: compose.yaml + optional engine override
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) PIO_HOME=$(PIO_HOME) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
-                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
+                 $(COMPOSE_CMD) $(COMPOSE_FILES)
 
 .PHONY: help dev-up dev-down dev-shell dev-rebuild require-dev-container \
         build compiledb pio
 # .PHONY: dev-build
 
 help: ## list the targets (flashing and serial monitor are host-side, not handled here)
+	@echo "engine: $(CONTAINER_ENGINE) ($(COMPOSE_CMD) $(COMPOSE_FILES))"
+	@echo "variables: CONTAINER_ENGINE=podman|docker|..., COMPOSE_CMD='<engine> compose'"
+	@echo "           COMPOSE_OVERRIDE=compose.podman.yaml|compose.docker.yaml|''"
+	@echo "           BASE_IMAGE=$(BASE_IMAGE)"
+	@echo "           PIO_HOME=$(PIO_HOME), PIO_ENV=<env>"
+	@echo
 	@LC_ALL=C grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
 # Project image on top of the central one, only when dev/Containerfile exists (FROM the
@@ -42,7 +55,7 @@ help: ## list the targets (flashing and serial monitor are host-side, not handle
 # dev/Containerfile starts with: ARG BASE=ghcr.io/stranger74x/platformio-oci:latest, FROM ${BASE}
 # dev-build: ## build the project image if dev/Containerfile exists
 #	@base=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(BASE_IMAGE)); \
-#	want=$$( (cat dev/Containerfile; echo "$$base") | sha256sum | cut -c1-16 ); \
+#	want=$$( (cat dev/Containerfile; echo "$$base") | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16 ); \
 #	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
 #	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
 #	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \

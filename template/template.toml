@@ -1,0 +1,2 @@
+description = "Prebuilt PlatformIO + clangd container (GHCR)"
+next = "`make dev-up && make compiledb` (or `just dev-up && just compiledb`), then `ilmek run <editor>`"

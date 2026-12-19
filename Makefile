@@ -9,8 +9,9 @@ PYTHON_IMAGE ?= python:3.12-slim-trixie
 UV_VERSION   ?= 0.11.32
 CUTOFF       ?= $(shell date -d '14 days ago' +%F)
 BUILD_FLAGS  ?=
+TEMPLATE_DIR ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ilmek/templates/platformio
 
-.PHONY: help build refresh lock
+.PHONY: help build refresh lock install-template
 
 help: ## list the targets
 	@LC_ALL=C grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -25,3 +26,9 @@ refresh: ## rebuild from scratch: new apt updates, newer base image (podman flag
 lock: ## re-resolve requirements.txt from requirements.in (hashes, 14-day cutoff)
 	$(ENGINE) run --rm -v $(CURDIR):/w:z -w /w $(PYTHON_IMAGE) sh -c \
 	  'pip install --quiet uv==$(UV_VERSION) && uv pip compile requirements.in --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --exclude-newer $(CUTOFF) -o requirements.txt'
+
+install-template: ## install template/ into ~/.config/ilmek/templates/platformio
+	mkdir -p $(TEMPLATE_DIR)
+	cp -r template/. $(TEMPLATE_DIR)/
+	@echo "installed template to $(TEMPLATE_DIR)"
+	@echo "next: run 'ilmek init -t platformio' in a PlatformIO project"

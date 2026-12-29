@@ -17,48 +17,42 @@ COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRI
 # Pin a version tag such as ghcr.io/stranger74x/platformio-oci:6.2.0-trixie to stay on one
 # version, or override with BASE_IMAGE=localhost/platformio-oci:latest for a local build.
 BASE_IMAGE ?= ghcr.io/stranger74x/platformio-oci:latest
-# Shared PlatformIO cache (platforms, toolchains, uploaders): a directory used only for this.
-# Set PIO_HOME in your shell (fish: set -gx PIO_HOME <dir>) or the default below is used.
-# For a project you do not trust use another one: make dev-down dev-up PIO_HOME=/path
+# Shared PlatformIO cache (platforms, toolchains, uploaders): a host directory so host-side
+# upload/monitor tools can reuse it directly. Set PIO_HOME in your shell (fish: set -gx PIO_HOME <dir>)
+# or the XDG default below is used. For an untrusted project use another path: make dev-down dev-up PIO_HOME=/path
 PIO_HOME   ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/pio-home
 # Environment name from platformio.ini. Empty: PlatformIO's own default (default_envs, or all).
 PIO_ENV    ?=
 
 DEV_CONTAINER := $(NAME)-dev
 # Runs the central image as it is. For a project image built from dev/Containerfile:
-# switch to the second line, uncomment dev-build below and the dev mount in compose.yaml.
+# switch to the second line, uncomment dev-build below and the dev/Containerfile mount in compose.yaml.
 DEV_IMAGE     := $(BASE_IMAGE)
-# DEV_IMAGE   := localhost/$(NAME)-dev:local
+# DEV_IMAGE   := localhost/$(shell echo '$(NAME)' | tr '[:upper:]' '[:lower:]')-dev:local
 DEV_DIR       := /workspaces/$(NAME)
 EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
 # Compose reads its names from here: compose.yaml + optional engine override
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) PIO_HOME=$(PIO_HOME) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
                  $(COMPOSE_CMD) $(COMPOSE_FILES)
 
+.DEFAULT_GOAL := help
 .PHONY: help dev-up dev-down dev-shell dev-rebuild require-dev-container \
         build compiledb pio
 # .PHONY: dev-build
-
-help: ## list the targets (flashing and serial monitor are host-side, not handled here)
-	@echo "engine: $(CONTAINER_ENGINE) ($(COMPOSE_CMD) $(COMPOSE_FILES))"
-	@echo "variables: CONTAINER_ENGINE=podman|docker|..., COMPOSE_CMD='<engine> compose'"
-	@echo "           COMPOSE_OVERRIDE=compose.podman.yaml|compose.docker.yaml|''"
-	@echo "           BASE_IMAGE=$(BASE_IMAGE)"
-	@echo "           PIO_HOME=$(PIO_HOME), PIO_ENV=<env>"
-	@echo
-	@LC_ALL=C grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
 # Project image on top of the central one, only when dev/Containerfile exists (FROM the
 # central image). To enable: remove the leading # (keep the tab), add dev-build as a
 # prerequisite of dev-up. The hash covers dev/Containerfile and the base image id, so a
 # new latest rebuilds it too. If the Containerfile COPYs files: hash them as well.
 # dev/Containerfile starts with: ARG BASE=ghcr.io/stranger74x/platformio-oci:latest, FROM ${BASE}
-# dev-build: ## build the project image if dev/Containerfile exists
-#	@base=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(BASE_IMAGE)); \
-#	want=$$( (cat dev/Containerfile; echo "$$base") | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16 ); \
-#	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+# dev-build: ## build the project image if dev/Containerfile changed
+#	@set -eu; \
+#	base=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(BASE_IMAGE)); \
+#	want=$$( { cat dev/Containerfile; echo "$$base"; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16); \
+#	[ -n "$$want" ] || { echo "failed to hash dev/Containerfile" >&2; exit 1; }; \
+#	have=$$($(CONTAINER_ENGINE) image inspect -f '{{if .Config}}{{with .Config.Labels}}{{index . "dev.recipe"}}{{end}}{{end}}' $(DEV_IMAGE) 2>/dev/null || true); \
 #	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
-#	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+#	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null || true); \
 #	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 #	echo "building $(DEV_IMAGE)"; \
 #	if ! $(CONTAINER_ENGINE) build --build-arg BASE=$(BASE_IMAGE) --label dev.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -77,10 +71,21 @@ dev-down: ## stop and remove the dev container
 dev-shell: require-dev-container ## open a shell in the dev container
 	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
 
-dev-rebuild: dev-down dev-up ## recreate the container from a freshly built image
+dev-rebuild: ## recreate the container (e.g. after pulling a newer BASE_IMAGE)
+	@$(MAKE) --no-print-directory dev-down
+	@$(MAKE) --no-print-directory dev-up
 
 require-dev-container:
-	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+	@[ "$$($(CONTAINER_ENGINE) inspect --type container -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+
+help: ## show this list (flashing and serial monitor are host-side, not handled here)
+	@echo "engine: $(CONTAINER_ENGINE) ($(COMPOSE_CMD) $(COMPOSE_FILES))"
+	@echo "variables: CONTAINER_ENGINE=podman|docker|..., COMPOSE_CMD='<engine> compose'"
+	@echo "           COMPOSE_OVERRIDE=compose.podman.yaml|compose.docker.yaml|''"
+	@echo "           BASE_IMAGE=$(BASE_IMAGE)"
+	@echo "           PIO_HOME=$(PIO_HOME), PIO_ENV=<env>"
+	@echo
+	@awk -F':.*## ' '/^[a-zA-Z0-9_.-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # --- PlatformIO commands: run on the host, executed in the container through $(EXEC) ---
 

@@ -19,8 +19,8 @@ compose_files    := "-f compose.yaml" + if compose_override != "" { " -f " + com
 # Pin a version tag such as ghcr.io/stranger74x/platformio-oci:6.2.0-trixie to stay on one
 # version, or override with BASE_IMAGE=localhost/platformio-oci:latest for a local build.
 base_image := env("BASE_IMAGE", "ghcr.io/stranger74x/platformio-oci:latest")
-# Shared PlatformIO cache (platforms, toolchains, uploaders): a directory used only for this.
-# Set PIO_HOME in your shell or the XDG default below is used.
+# Shared PlatformIO cache (platforms, toolchains, uploaders): a host directory so host-side
+# upload/monitor tools can reuse it directly. Set PIO_HOME in your shell or the XDG default below is used.
 pio_home   := env("PIO_HOME", env("XDG_DATA_HOME", env("HOME") + "/.local/share") + "/pio-home")
 # Environment name from platformio.ini. Empty: PlatformIO's own default (default_envs, or all).
 pio_env    := env("PIO_ENV", "")
@@ -49,11 +49,11 @@ dev-down:
 dev-shell: _require-dev-container
     {{engine}} exec -it -w {{dev_dir}} {{dev_container}} bash
 
-# Recreate the container from a freshly built or pulled image.
+# Recreate the container (e.g. after pulling a newer BASE_IMAGE).
 dev-rebuild: dev-down dev-up
 
 _require-dev-container:
-    @[ "$({{engine}} inspect -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
+    @[ "$({{engine}} inspect --type container -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
 
 # --- PlatformIO commands: run on the host, executed in the container ---
 

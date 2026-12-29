@@ -1,3 +1,10 @@
+# Project-specific dev container routing.
+# "{name}" is replaced with the project directory's basename, matching
+# DEV_CONTAINER and DEV_DIR in the Makefile / justfile.
 [{name}-dev]
 mount = "/workspaces/{name}"
 lsps = ["clangd"]
+
+# Optional: formatters run via `ilmek format-lsp` (see `ilmek help formatting`).
+# [{name}-dev.format]
+# "*.cpp" = ["clang-format", "--assume-filename={path}"]

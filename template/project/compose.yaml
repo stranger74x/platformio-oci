@@ -6,7 +6,8 @@ services:
     command: ["sleep", "infinity"]
     init: true
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - no-new-privileges:true
     environment:
       HOME: /tmp/dev-home
     volumes:
@@ -30,6 +31,6 @@ services:
       - ./Makefile:${DEV_DIR}/Makefile:ro,z
       - ./justfile:${DEV_DIR}/justfile:ro,z
       # With a custom dev/Containerfile: uncomment below.
-      # - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,z
+      # - ./dev:${DEV_DIR}/dev:ro,z
       - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,z
       - ./.git:${DEV_DIR}/.git:ro,z

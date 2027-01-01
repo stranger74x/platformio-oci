@@ -36,35 +36,35 @@ default:
 
 # Start the dev container.
 dev-up:
-    mkdir -p {{pio_home}}
-    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} PIO_HOME={{pio_home}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+    mkdir -p "{{pio_home}}"
+    DEV_IMAGE="{{dev_image}}" DEV_CONTAINER="{{dev_container}}" DEV_DIR="{{dev_dir}}" PIO_HOME="{{pio_home}}" DEV_UID=$(id -u) DEV_GID=$(id -g) \
         {{compose_cmd}} {{compose_files}} up -d
 
 # Stop and remove the dev container.
 dev-down:
-    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} PIO_HOME={{pio_home}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+    DEV_IMAGE="{{dev_image}}" DEV_CONTAINER="{{dev_container}}" DEV_DIR="{{dev_dir}}" PIO_HOME="{{pio_home}}" DEV_UID=$(id -u) DEV_GID=$(id -g) \
         {{compose_cmd}} {{compose_files}} down
 
 # Open a shell in the dev container.
 dev-shell: _require-dev-container
-    {{engine}} exec -it -w {{dev_dir}} {{dev_container}} bash
+    {{engine}} exec -it -w "{{dev_dir}}" "{{dev_container}}" bash
 
 # Recreate the container (e.g. after pulling a newer BASE_IMAGE).
 dev-rebuild: dev-down dev-up
 
 _require-dev-container:
-    @[ "$({{engine}} inspect --type container -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
+    @[ "$({{engine}} inspect --type container -f '{{{{.State.Running}}' "{{dev_container}}" 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
 
 # --- PlatformIO commands: run on the host, executed in the container ---
 
 # Compile (PIO_ENV=<name> for one environment).
 build: _require-dev-container
-    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio run {{pio_e_flag}}
+    {{engine}} exec -w "{{dev_dir}}" "{{dev_container}}" pio run {{pio_e_flag}}
 
 # Refresh compile_commands.json for clangd (usually under .pio/build/<env>/).
 compiledb: _require-dev-container
-    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio run -t compiledb {{pio_e_flag}}
+    {{engine}} exec -w "{{dev_dir}}" "{{dev_container}}" pio run -t compiledb {{pio_e_flag}}
 
 # Run any pio command: just pio pkg search dht
 pio *args: _require-dev-container
-    {{engine}} exec -w {{dev_dir}} {{dev_container}} pio {{args}}
+    {{engine}} exec -w "{{dev_dir}}" "{{dev_container}}" pio {{args}}
